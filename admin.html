@@ -75,6 +75,12 @@
   .stat{background:#fff;border:2px solid var(--noir);border-radius:14px;padding:13px 15px}
   .stat b{display:block;font-family:var(--display);font-size:1.7rem;color:var(--bleu);line-height:1.1}
   .stat span{font-size:.76rem;color:var(--gris);font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+  .tableau tr.clic{cursor:pointer}
+  .tableau tr.clic:hover{background:#fdfaf1}
+  button.lien{background:none;border:none;padding:0;font-family:var(--body);font-size:inherit;color:var(--bleu);text-align:left;text-decoration:underline}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 18px}
+  .actions a{font-family:var(--display);font-weight:700;font-size:.88rem;text-decoration:none;padding:9px 16px;
+    border:2px solid var(--noir);border-radius:10px;background:var(--jaune);color:var(--noir)}
   .connexion{max-width:390px;margin:60px auto}
   .cacher{display:none}
   @media (max-width:560px){
@@ -120,6 +126,7 @@
     <div class="onglets">
       <button id="ong-departs"      class="actif" onclick="ouvrir('departs')">Departs</button>
       <button id="ong-reservations"           onclick="ouvrir('reservations')">Reservations</button>
+      <button id="ong-clients"                onclick="ouvrir('clients')">Clients</button>
       <button id="ong-promos"                 onclick="ouvrir('promos')">Codes promo</button>
       <button id="ong-partenaires"            onclick="ouvrir('partenaires')">Partenaires</button>
       <button id="ong-fermetures"             onclick="ouvrir('fermetures')">Fermetures</button>
@@ -193,6 +200,36 @@
           </table>
         </div>
       </div>
+    </section>
+
+    <!-- ---------- CLIENTS ---------- -->
+    <section id="vue-clients" class="cacher">
+      <div id="clientsListe">
+        <div class="stats" id="statsClients"></div>
+        <div class="card">
+          <h2>Clients</h2>
+          <div class="filtres">
+            <div style="flex:2">
+              <label for="rechercheClient">Recherche</label>
+              <input type="text" id="rechercheClient" placeholder="nom, e-mail, telephone ou reference" oninput="afficherClients()">
+            </div>
+            <div>
+              <label for="filtreClients">Affichage</label>
+              <select id="filtreClients" onchange="afficherClients()">
+                <option value="payes" selected>Clients ayant paye</option>
+                <option value="tous">Tous, meme sans paiement</option>
+              </select>
+            </div>
+          </div>
+          <div class="defile">
+            <table class="tableau">
+              <thead><tr><th>Client</th><th>Telephone</th><th>Tours</th><th>Places</th><th>Total paye</th><th>Dernier depart</th></tr></thead>
+              <tbody id="corpsClients"><tr><td colspan="6" class="vide">Chargement...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div id="clientFiche" class="cacher"></div>
     </section>
 
     <!-- ---------- CODES PROMO ---------- -->
@@ -390,12 +427,13 @@ async function demarrer(){
 
 /* ---------- navigation ---------- */
 function ouvrir(nom){
-  ['departs','reservations','promos','partenaires','fermetures'].forEach(function(v){
+  ['departs','reservations','clients','promos','partenaires','fermetures'].forEach(function(v){
     $('vue-'+v).classList.toggle('cacher', v!==nom);
     $('ong-'+v).classList.toggle('actif', v===nom);
   });
   if(nom==='departs')      chargerDeparts();
   if(nom==='reservations') chargerReservations();
+  if(nom==='clients')      chargerClients();
   if(nom==='promos')       chargerPromos();
   if(nom==='partenaires')  chargerPartenaires();
   if(nom==='fermetures')   chargerFermetures();
@@ -552,6 +590,143 @@ function exporterCSV(){
   a.download='reservations-'+iso(new Date())+'.csv';
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+/* =================== CLIENTS ===================
+   Il n'y a pas de table "clients" : chaque fiche regroupe les reservations
+   ayant le meme e-mail (a defaut, le meme telephone). Seules les notes
+   privees sont stockees, dans clients_notes (supabase-clients.sql). */
+var _clients = [], _notes = null;
+
+function numeroWa(tel){
+  var n=String(tel||'').replace(/[^0-9]/g,'');
+  if(n.slice(0,2)==='00') n=n.slice(2);
+  else if(/^7[0-9]{8}$/.test(n)) n='221'+n;             // mobile senegalais sans indicatif
+  else if(/^0[67][0-9]{8}$/.test(n)) n='33'+n.slice(1); // mobile francais sans indicatif
+  return n;
+}
+function cleClient(x){
+  var e=String(x.email||'').trim().toLowerCase(), t=numeroWa(x.tel);
+  return e ? e : (t ? 'tel:'+t : 'ref:'+x.ref);
+}
+function dateAn(s){
+  var d=new Date(s+'T12:00:00');
+  return isNaN(d)? s : d.toLocaleDateString('fr-FR',{day:'numeric',month:'short',year:'numeric'});
+}
+
+async function chargerClients(){
+  fermerFiche();
+  var corps=$('corpsClients');
+  corps.innerHTML='<tr><td colspan="6" class="vide">Chargement...</td></tr>';
+
+  var lignes=[], pas=1000;
+  for(var de=0;;de+=pas){                                // Supabase limite chaque lecture
+    var r=await sb.from('reservations').select('*').order('cree_le',{ascending:false})
+                  .order('ref',{ascending:true}).range(de,de+pas-1);
+    if(r.error){ corps.innerHTML='<tr><td colspan="6" class="vide">Erreur : '+txt(r.error.message)+'</td></tr>'; return; }
+    lignes=lignes.concat(r.data||[]);
+    if((r.data||[]).length<pas) break;
+  }
+  var n=await sb.from('clients_notes').select('cle,note');
+  _notes=null;                                           // null = table pas encore creee
+  if(!n.error){ _notes={}; (n.data||[]).forEach(function(x){ _notes[x.cle]=x.note; }); }
+
+  var par={};
+  _clients=[];
+  lignes.forEach(function(x){                            // de la plus recente a la plus ancienne
+    var k=cleClient(x), c=par['c:'+k];
+    if(!c){ c=par['c:'+k]={cle:k,nom:'',email:'',tel:'',resas:[],tours:0,places:0,total:0,dernier:''}; _clients.push(c); }
+    c.nom=c.nom||String(x.nom||'').trim();
+    c.email=c.email||String(x.email||'').trim();
+    c.tel=c.tel||String(x.tel||'').trim();
+    c.resas.push(x);
+    if(x.statut==='paye'){
+      c.tours++; c.places+=Number(x.places)||0; c.total+=Number(x.montant)||0;
+      if(x.date>c.dernier) c.dernier=x.date;
+    }
+  });
+  _clients.sort(function(a,b){ return a.dernier===b.dernier ? 0 : (a.dernier<b.dernier?1:-1); });
+
+  var payants=_clients.filter(function(c){ return c.tours>0; });
+  $('statsClients').innerHTML=
+    stat(payants.length,'clients ayant paye')+
+    stat(payants.filter(function(c){ return c.tours>1; }).length,'clients revenus')+
+    stat(payants.reduce(function(t,c){ return t+c.places; },0),'places vendues')+
+    stat(eur(payants.reduce(function(t,c){ return t+c.total; },0)),'total paye');
+  afficherClients();
+}
+
+function afficherClients(){
+  var q=$('rechercheClient').value.trim().toLowerCase(), chiffres=q.replace(/[^0-9]/g,'');
+  var tous=$('filtreClients').value==='tous', h='';
+  _clients.forEach(function(c,i){
+    if(!tous && !c.tours) return;
+    if(q){
+      var texte=(c.nom+' '+c.email+' '+c.tel+' '+c.resas.map(function(x){ return x.ref; }).join(' ')).toLowerCase();
+      var parTel=/^[0-9+ ().-]+$/.test(q) && chiffres.length>2 && numeroWa(c.tel).indexOf(chiffres.replace(/^0+/,''))>=0;
+      if(texte.indexOf(q)<0 && !parTel) return;
+    }
+    h+='<tr class="clic" onclick="ouvrirFiche('+i+')">'+
+      '<td><button class="lien"><b>'+txt(c.nom||'(sans nom)')+'</b></button><br><span style="color:var(--gris);font-size:.8rem">'+txt(c.email)+'</span>'+
+        (_notes&&_notes[c.cle]? '<br><span style="font-size:.8rem">Note : '+txt(_notes[c.cle].slice(0,60))+(_notes[c.cle].length>60?'...':'')+'</span>':'')+'</td>'+
+      '<td style="white-space:nowrap">'+txt(c.tel||'-')+'</td>'+
+      '<td>'+c.tours+'</td><td>'+c.places+'</td>'+
+      '<td style="white-space:nowrap">'+eur(c.total)+'</td>'+
+      '<td style="white-space:nowrap">'+(c.dernier?txt(dateAn(c.dernier)):'-')+'</td></tr>';
+  });
+  $('corpsClients').innerHTML=h||'<tr><td colspan="6" class="vide">Aucun client.</td></tr>';
+}
+
+function fermerFiche(){
+  $('clientFiche').classList.add('cacher');
+  $('clientsListe').classList.remove('cacher');
+}
+
+function ouvrirFiche(i){
+  var c=_clients[i], wa=numeroWa(c.tel);
+  var resas=c.resas.slice().sort(function(a,b){ return a.date<b.date?1:(a.date>b.date?-1:0); });
+  $('clientFiche').innerHTML=
+    '<button onclick="fermerFiche();afficherClients()" style="margin-bottom:14px">&larr; Tous les clients</button>'+
+    '<div class="card">'+
+      '<h2>'+txt(c.nom||'(sans nom)')+'</h2>'+
+      '<div>'+txt(c.email||'Pas d\'e-mail')+'<br>'+txt(c.tel||'Pas de telephone')+'</div>'+
+      '<div class="actions">'+
+        (wa? '<a href="https://wa.me/'+wa+'" target="_blank" rel="noopener">WhatsApp</a>':'')+
+        (c.email? '<a href="mailto:'+txt(c.email)+'">E-mail</a>':'')+
+      '</div>'+
+      '<div class="stats" style="margin-bottom:0">'+stat(c.tours,'tours payes')+stat(c.places,'places')+stat(eur(c.total),'total paye')+'</div>'+
+    '</div>'+
+    '<div class="card"><h2>Note privee</h2>'+
+      (_notes? '<textarea id="noteClient" rows="3" maxlength="2000" aria-label="Note privee" placeholder="Ex : groupe de 8, parle anglais"></textarea>'+
+        '<button class="primaire" style="margin-top:10px" onclick="enregistrerNote('+i+')">Enregistrer</button>'+
+        '<div class="msg" id="msgNote"></div>'
+      : '<div class="vide">Pour activer les notes, executez supabase-clients.sql dans le SQL Editor de Supabase.</div>')+
+    '</div>'+
+    '<div class="card"><h2>Reservations</h2><div class="defile"><table class="tableau">'+
+      '<thead><tr><th>Depart</th><th>Reference</th><th>Pax</th><th>Montant</th><th>Code</th><th>Statut</th></tr></thead><tbody>'+
+      resas.map(function(x){
+        return '<tr><td style="white-space:nowrap">'+txt(dateAn(x.date))+'<br><span style="color:var(--gris);font-size:.8rem">'+txt(x.creneau)+'</span></td>'+
+          '<td style="white-space:nowrap">'+txt(x.ref)+'</td>'+
+          '<td style="white-space:nowrap">'+txt(x.adultes)+' ad. '+txt(x.enfants)+' enf.</td>'+
+          '<td style="white-space:nowrap">'+eur(x.montant)+'</td>'+
+          '<td>'+txt(x.promo||'-')+'</td>'+
+          '<td><span class="etiq '+txt(x.statut)+'">'+txt(String(x.statut).replace('_',' '))+'</span></td></tr>';
+      }).join('')+
+    '</tbody></table></div></div>';
+  if(_notes) $('noteClient').value=_notes[c.cle]||'';
+  $('clientsListe').classList.add('cacher');
+  $('clientFiche').classList.remove('cacher');
+  window.scrollTo(0,0);
+}
+
+async function enregistrerNote(i){
+  var cle=_clients[i].cle, note=$('noteClient').value.trim();
+  var r = note
+    ? await sb.from('clients_notes').upsert({cle:cle, note:note, maj_le:new Date().toISOString()})
+    : await sb.from('clients_notes').delete().eq('cle',cle);
+  if(r.error){ dire('msgNote','Enregistrement refuse : '+r.error.message,'ko'); return; }
+  if(note) _notes[cle]=note; else delete _notes[cle];
+  dire('msgNote', note?'Note enregistree.':'Note supprimee.','ok');
 }
 
 /* =================== CODES PROMO =================== */

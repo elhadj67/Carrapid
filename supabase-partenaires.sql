@@ -33,7 +33,8 @@ create index if not exists idx_promo_partenaire
 
 -- 3) Vue de synthese : ventes par partenaire
 --    (ne compte que les reservations reellement payees)
-create or replace view public.ventes_partenaires as
+create or replace view public.ventes_partenaires
+  with (security_invoker = on) as
   select
     p.id                                   as partenaire_id,
     p.nom                                  as partenaire,
@@ -59,7 +60,7 @@ drop policy if exists "partenaires_admin" on public.partenaires;
 create policy "partenaires_admin"
   on public.partenaires for all
   to authenticated
-  using (true) with check (true);
+  using (public.est_admin()) with check (public.est_admin());
 
 -- ============================================================
 --  Fin. L'onglet "Partenaires" de admin.html utilise ces objets.
