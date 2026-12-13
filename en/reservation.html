@@ -113,6 +113,7 @@
     .cal-legend{gap:8px;font-size:.65rem}
   }
   footer strong{color:var(--jaune)}
+  .delai{font-size:.85rem;margin:8px 0 0;opacity:.8}
 </style>
 </head>
 <body>
@@ -149,6 +150,7 @@
         <span><strong>M</strong>&nbsp;morning &middot; <strong>A</strong>&nbsp;afternoon</span>
       </div>
     </div>
+    <p class="delai">Book at least 24 hours before departure.</p>
     <input type="hidden" id="date">
 
     <label for="creneau">Time slot</label>
@@ -237,6 +239,23 @@
   function todayISO(){return iso(new Date());}
   function eur(n){n=Math.round(n*100)/100;
     return (n%1===0?String(n):n.toFixed(2))+'\u20ac';}
+  /* ---- Delai minimum de reservation : 24 h avant l'heure de depart ----
+     Dakar est a UTC+0 toute l'annee : le calcul ne depend pas du fuseau du client.
+     La meme regle est verrouillee en base (supabase-delai-24h.sql). */
+  var DELAI_H=24, HEURE_DEPART={'Matin':9,'Apres-midi':14};
+  function reservable(k,cr){
+    var p=k.split('-');
+    return Date.UTC(+p[0],p[1]-1,+p[2],HEURE_DEPART[cr])-Date.now() >= DELAI_H*3600000;
+  }
+  function jourOuvert(k){return reservable(k,'Matin')||reservable(k,'Apres-midi');}
+  function premierJour(){
+    var d=minuit(); while(!jourOuvert(iso(d))){ d.setDate(d.getDate()+1); } return d;
+  }
+  function majCreneaux(k){
+    var o=document.getElementById('creneau').options;
+    for(var i=0;i<o.length;i++){ o[i].disabled=!!k&&!reservable(k,o[i].value); }
+  }
+
   var placesLibres=0;   // rien n'est ouvert tant que le serveur n'a pas repondu
 
   function chg(id,d){
@@ -278,6 +297,8 @@
     var box=document.getElementById('avail');
     var date=document.getElementById('date').value, cr=document.getElementById('creneau').value;
     if(!date){box.className='avail load';box.textContent='Select a date...';return;}
+
+    if(!reservable(date,cr)){ setTropTard(); return; }
 
     // valeur deja connue par le calendrier : sert de repli, jamais d'invention
     var repli=nombreOuNull(dispo[date+'|'+cr]);
@@ -321,6 +342,12 @@
     }
     updatePayState();
   }
+  function setTropTard(){
+    placesLibres=0;
+    var box=document.getElementById('avail');
+    box.className='avail full'; box.textContent='Booking closed: please book at least 24 hours before departure. Choose another date.';
+    updatePayState();
+  }
   function updatePayState(){
     var btn=document.getElementById('payBtn');
     if(placesLibres<=0){btn.classList.add('disabled');} else {btn.classList.remove('disabled');}
@@ -335,9 +362,10 @@
   async function goPay(){
     var ad=val('ad'),en=val('en');
     if(ad+en<1){alert('Please add at least 1 passenger.');return false;}
-    if(placesLibres<=0){alert('This departure is full.');return false;}
     var date=document.getElementById('date').value;
     if(!date){alert('Please choose a date.');return false;}
+    if(!reservable(date,document.getElementById('creneau').value)){renderCal();setTropTard();alert('This departure is less than 24 hours away and can no longer be booked online.');return false;}
+    if(placesLibres<=0){alert('This departure is full.');return false;}
     var email=document.getElementById('email').value||'';
     if(!email||email.indexOf('@')<0){alert('Please enter a valid email address: your confirmation will be sent there.');return false;}
 
@@ -387,7 +415,7 @@
 
   /* ================= CALENDRIER DES DEPARTS ================= */
   var dispo={};                       // 'YYYY-MM-DD|Creneau' -> places libres
-  var mois=new Date(); mois.setDate(1); mois.setHours(0,0,0,0);
+  var mois=premierJour(); mois.setDate(1);
   var JOURS=['M','T','W','T','F','S','S'];
 
   function minuit(){var d=new Date(); d.setHours(0,0,0,0); return d;}
@@ -395,10 +423,10 @@
   function renderCal(){
     var grid=document.getElementById('calGrid');
     if(!grid) return;
-    var y=mois.getFullYear(), m=mois.getMonth(), today=minuit();
+    var y=mois.getFullYear(), m=mois.getMonth(), debut=premierJour();
     var titre=mois.toLocaleDateString('en-GB',{month:'long',year:'numeric'});
     document.getElementById('calTitre').textContent=titre;
-    document.getElementById('calPrev').disabled=(y===today.getFullYear()&&m===today.getMonth());
+    document.getElementById('calPrev').disabled=(y===debut.getFullYear()&&m===debut.getMonth());
     var choisie=document.getElementById('date').value;
     var offset=(new Date(y,m,1).getDay()+6)%7;
     var nb=new Date(y,m+1,0).getDate();
@@ -406,12 +434,12 @@
     for(var d=0;d<7;d++){ h+='<div class="cal-dow">'+JOURS[d]+'</div>'; }
     for(var i=0;i<offset;i++){ h+='<div class="day empty"></div>'; }
     for(var j=1;j<=nb;j++){
-      var dt=new Date(y,m,j), k=iso(dt), passe=(dt<today);
+      var dt=new Date(y,m,j), k=iso(dt), passe=!jourOuvert(k);
       var cls='day'+(passe?' off':'')+(k===choisie?' sel':'');
       var b='';
       if(!passe){
-        b+=badge('M',dispo[k+'|Matin']);
-        b+=badge('A',dispo[k+'|Apres-midi']);
+        if(reservable(k,'Matin')) b+=badge('M',dispo[k+'|Matin']);
+        if(reservable(k,'Apres-midi')) b+=badge('A',dispo[k+'|Apres-midi']);
       }
       h+='<div class="'+cls+'"'+(passe?'':' tabindex="0" role="button" data-d="'+k+'"')+
          ' aria-label="'+j+' '+titre+'"><span class="n">'+j+'</span><span class="b">'+b+'</span></div>';
@@ -448,7 +476,8 @@
     document.getElementById('date').value=k;
     var sel=document.getElementById('creneau'), cur=sel.value;
     var autre=(cur==='Matin')?'Apres-midi':'Matin';
-    if(dispo[k+'|'+cur]<=0 && dispo[k+'|'+autre]>0){ sel.value=autre; }
+    majCreneaux(k);
+    if(!reservable(k,cur) || (dispo[k+'|'+cur]<=0 && dispo[k+'|'+autre]>0 && reservable(k,autre))){ sel.value=autre; }
     renderCal();
     refreshAvail();
   }
@@ -495,9 +524,9 @@
   }
 
   // init
-  document.getElementById('date').value=todayISO();
+  document.getElementById('date').value=iso(premierJour());
   chargerMois();
-  updateTotal(); refreshAvail();
+  updateTotal(); choisirJour(document.getElementById('date').value);
 </script>
 </body>
 </html>
