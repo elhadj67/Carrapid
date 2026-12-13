@@ -3,6 +3,7 @@
 //
 //  checkout.session.completed -> reservation 'paye'   (place definitive)
 //                                + e-mail de notification au gerant (Resend)
+//                                + e-mail de confirmation au client (Resend)
 //  checkout.session.expired   -> reservation 'expire' (place liberee tout de suite)
 //  charge.refunded            -> reservation 'annule' (place liberee)
 //
@@ -16,6 +17,10 @@
 //    NOTIF_FROM (optionnel)  ex. "Car Rapid Ride <reservations@carrapidride.com>"
 //               par defaut onboarding@resend.dev, qui n'ecrit qu'a l'adresse
 //               du compte Resend tant que le domaine n'est pas verifie.
+//               OBLIGATOIRE pour l'e-mail client : sans lui, aucun e-mail client.
+//    RDV_LIEU (optionnel)        lieu de rendez-vous, affiche dans l'e-mail client
+//    RDV_AVANCE_MIN (optionnel)  ex. "15" : arriver 15 minutes avant le depart
+//    CONTACT_EMAIL (optionnel)   adresse qui recoit les reponses des clients
 //
 //  Evenements a cocher cote Stripe :
 //    checkout.session.completed, checkout.session.expired, charge.refunded
@@ -31,6 +36,10 @@ const WEBHOOK_SECRET = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const NOTIF_EMAIL = Deno.env.get("NOTIF_EMAIL") ?? "";
 const NOTIF_FROM = Deno.env.get("NOTIF_FROM") ?? "Car Rapid Ride <onboarding@resend.dev>";
+const RDV_LIEU = Deno.env.get("RDV_LIEU") || "Place de l'Indépendance, Dakar-Plateau";
+const RDV_AVANCE_MIN = Number(Deno.env.get("RDV_AVANCE_MIN") ?? "") || 0;
+const CONTACT_EMAIL = Deno.env.get("CONTACT_EMAIL") || "contact@carrapidride.com";
+const WHATSAPP = "33767953581"; // meme numero que la page de reservation
 const TOLERANCE_S = 300; // rejette les messages de plus de 5 minutes (anti-rejeu)
 
 const supabase = createClient(SUPABASE_URL, SERVICE_ROLE);
@@ -66,6 +75,11 @@ serve(async (req) => {
               // Un e-mail rate ne doit jamais faire echouer la confirmation du paiement.
               console.error("notification e-mail echouee:", e);
             }
+            try {
+              await confirmerClient(lignes[0], objet);
+            } catch (e) {
+              console.error("confirmation client echouee:", e);
+            }
           }
         }
         break;
@@ -100,10 +114,6 @@ async function notifierGerant(r: Record<string, unknown>, session: Record<string
     console.warn("RESEND_API_KEY ou NOTIF_EMAIL manquant : pas de notification.");
     return;
   }
-  const esc = (v: unknown) =>
-    String(v ?? "").replace(/[&<>"']/g, (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-
   const creneau = r.creneau === "Matin" ? "Matin (9h)"
     : r.creneau === "Apres-midi" ? "Apres-midi (14h)" : String(r.creneau ?? "");
   const dateFr = r.date
@@ -133,17 +143,117 @@ async function notifierGerant(r: Record<string, unknown>, session: Record<string
     `</table>`;
   const text = lignes.map(([k, v]) => `${k} : ${v ?? ""}`).join("\n");
 
+  await envoyerEmail({
+    from: NOTIF_FROM,
+    to: NOTIF_EMAIL.split(",").map((s) => s.trim()).filter(Boolean),
+    reply_to: r.email ? String(r.email) : undefined,
+    subject: `Nouvelle reservation ${r.ref} - ${r.date} ${r.creneau} - ${nb} pers.`,
+    html,
+    text,
+  });
+}
+
+// ------------------------------------------------------------
+//  E-mail de confirmation au client (Resend), en francais et en anglais
+// ------------------------------------------------------------
+async function confirmerClient(r: Record<string, unknown>, session: Record<string, unknown>) {
+  const dest = String(r.email ?? "").trim();
+  if (!RESEND_API_KEY || !dest) {
+    console.warn("RESEND_API_KEY ou e-mail client manquant : pas de confirmation client.");
+    return;
+  }
+  if (NOTIF_FROM.includes("@resend.dev")) {
+    console.warn("NOTIF_FROM sans domaine verifie : pas de confirmation client.");
+    return;
+  }
+  const matin = r.creneau === "Matin";
+  const jour = (langue: string) =>
+    new Date(String(r.date) + "T12:00:00Z").toLocaleDateString(langue,
+      { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const ad = Number(r.adultes) || 0, en = Number(r.enfants) || 0;
+  const pl = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
+  const paye = typeof session.amount_total === "number"
+    ? (session.amount_total as number) / 100 : Number(r.montant ?? 0);
+  const min = RDV_AVANCE_MIN;
+
+  const fr: [string, string][] = [
+    ["Référence", String(r.ref ?? "")],
+    ["Date", jour("fr-FR")],
+    ["Départ", (matin ? "9h" : "14h") + " (heure de Dakar)"],
+    ["Rendez-vous", RDV_LIEU + (min ? `, ${min} minutes avant le départ` : "")],
+    ["Passagers", [ad && pl(ad, "adulte", "adultes"), en && pl(en, "enfant", "enfants")].filter(Boolean).join(", ")],
+    ["Montant payé", paye.toFixed(2).replace(".", ",") + " €"],
+  ];
+  const an: [string, string][] = [
+    ["Reference", String(r.ref ?? "")],
+    ["Date", jour("en-GB")],
+    ["Departure", (matin ? "9 am" : "2 pm") + " (Dakar time)"],
+    ["Meeting point", RDV_LIEU + (min ? `, ${min} minutes before departure` : "")],
+    ["Passengers", [ad && pl(ad, "adult", "adults"), en && pl(en, "child", "children")].filter(Boolean).join(", ")],
+    ["Amount paid", "€" + paye.toFixed(2)],
+  ];
+  const lienWa = `https://wa.me/${WHATSAPP}?text=` +
+    encodeURIComponent(`Bonjour, ma réservation Car Rapid Ride : ${r.ref}`);
+  const tableau = (l: [string, string][]) =>
+    `<table role="presentation" width="100%" style="border-collapse:collapse;margin:16px 0">` +
+    l.map(([k, v]) =>
+      `<tr><td style="padding:9px 12px 9px 0;border-bottom:1px solid #F3E7C6;color:#5d5a50;width:34%;vertical-align:top">${esc(k)}</td>` +
+      `<td style="padding:9px 0;border-bottom:1px solid #F3E7C6;font-weight:bold">${esc(v)}</td></tr>`).join("") +
+    `</table>`;
+  const bouton = (t: string) =>
+    `<p style="margin:20px 0"><a href="${esc(lienWa)}" style="display:inline-block;background:#1B3FAE;color:#ffffff;` +
+    `text-decoration:none;font-weight:bold;padding:13px 22px;border-radius:24px">${t}</a></p>`;
+  const nom = String(r.nom ?? "").trim();
+
+  const html =
+    `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1"></head>` +
+    `<body style="margin:0;background:#FBF3DE;font-family:Arial,Helvetica,sans-serif;color:#14181F;font-size:16px;line-height:1.5">` +
+    `<div style="max-width:560px;margin:0 auto;padding:24px 14px">` +
+    `<div style="background:#ffffff;border-radius:14px;padding:26px 24px;border-bottom:8px solid #FFC61A">` +
+    `<p style="text-align:center;margin:0 0 14px"><img src="https://carrapidride.com/img/logo-email.png" width="130" alt="Car Rapid Ride"></p>` +
+    `<h1 style="color:#1B3FAE;font-size:24px;line-height:1.25;margin:0 0 12px">Votre place est réservée !</h1>` +
+    `<p style="margin:0">Bonjour${nom ? " " + esc(nom) : ""},<br>Merci pour votre réservation. Voici les informations de votre tour de Dakar en car rapide.</p>` +
+    tableau(fr) +
+    `<p style="margin:0">Le tour dure environ 4 h. Gardez votre référence : elle nous permet de vous retrouver le jour du départ.</p>` +
+    bouton("Nous écrire sur WhatsApp") +
+    `<p style="margin:0">Une question ou un empêchement ? Écrivez-nous sur WhatsApp ou répondez à cet e-mail.</p>` +
+    `<div lang="en" style="margin-top:28px;padding-top:22px;border-top:3px solid #1B3FAE">` +
+    `<h2 style="color:#1B3FAE;font-size:20px;margin:0 0 8px">Your seats are booked!</h2>` +
+    `<p style="margin:0">Thank you for your booking. Here are the details of your tour of Dakar by car rapide.</p>` +
+    tableau(an) +
+    `<p style="margin:0">The tour lasts about 4 hours. Please keep your reference for the day. Any questions? Message us on WhatsApp or reply to this email.</p></div>` +
+    `</div><p style="text-align:center;font-size:13px;color:#5d5a50;margin:16px 0 0">Car Rapid Ride by dd, Dakar<br>` +
+    `+221 77 481 10 34 &middot; +33 7 67 95 35 81<br><a href="https://carrapidride.com" style="color:#1B3FAE">carrapidride.com</a></p>` +
+    `</div></body></html>`;
+  const bloc = (l: [string, string][]) => l.map(([k, v]) => `${k} : ${v}`).join("\n");
+  const text =
+    `Bonjour${nom ? " " + nom : ""},\n\nVotre place est réservée !\n\n${bloc(fr)}\n\n` +
+    `Le tour dure environ 4 h. Gardez votre référence pour le jour du départ.\n` +
+    `Une question ou un empêchement ? WhatsApp : ${lienWa}\n\n---\n\n` +
+    `Your seats are booked!\n\n${bloc(an)}\n\nThe tour lasts about 4 hours. Please keep your reference for the day.\n\n` +
+    `Car Rapid Ride by dd, Dakar - https://carrapidride.com`;
+
+  await envoyerEmail({
+    from: NOTIF_FROM,
+    to: [dest],
+    reply_to: CONTACT_EMAIL,
+    subject: `Votre tour de Dakar est confirmé / Your booking is confirmed - ${r.ref}`,
+    html,
+    text,
+  });
+}
+
+function esc(v: unknown): string {
+  return String(v ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+}
+
+async function envoyerEmail(message: Record<string, unknown>) {
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { "Authorization": `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: NOTIF_FROM,
-      to: NOTIF_EMAIL.split(",").map((s) => s.trim()).filter(Boolean),
-      reply_to: r.email ? String(r.email) : undefined,
-      subject: `Nouvelle reservation ${r.ref} - ${r.date} ${r.creneau} - ${nb} pers.`,
-      html,
-      text,
-    }),
+    body: JSON.stringify(message),
   });
   if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 300)}`);
 }

@@ -114,6 +114,17 @@ vers l'adresse du compte Resend. Pour envoyer depuis `reservations@carrapidride.
 d'enregistrements DNS chez OVH), puis ajoute le secret
 `NOTIF_FROM` = `Car Rapid Ride <reservations@carrapidride.com>`.
 
+### E-mail de confirmation au client
+
+Le même webhook envoie au client un e-mail (français et anglais) avec la date,
+l'heure, le rendez-vous, les passagers, le montant et la référence. Il ne part que
+si le domaine est vérifié **et** que `NOTIF_FROM` est rempli (voir ci-dessus).
+
+Secrets facultatifs :
+- `RDV_LIEU` : lieu de rendez-vous (par défaut « Place de l'Indépendance, Dakar-Plateau »)
+- `RDV_AVANCE_MIN` : par ex. `15` pour demander d'arriver 15 minutes avant
+- `CONTACT_EMAIL` : adresse qui reçoit les réponses (par défaut contact@carrapidride.com)
+
 ---
 
 ## Comment ça marche (résumé)
