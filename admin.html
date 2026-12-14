@@ -595,8 +595,8 @@ function exporterCSV(){
 /* =================== CLIENTS ===================
    Il n'y a pas de table "clients" : chaque fiche regroupe les reservations
    ayant le meme e-mail (a defaut, le meme telephone). Seules les notes
-   privees sont stockees, dans clients_notes (supabase-clients.sql). */
-var _clients = [], _notes = null;
+   privees sont stockees, dans clients_notes (supabase-mon-espace.sql). */
+var _clients = [], _notes = null, _profils = {};
 
 function numeroWa(tel){
   var n=String(tel||'').replace(/[^0-9]/g,'');
@@ -631,6 +631,14 @@ async function chargerClients(){
   _notes=null;                                           // null = table pas encore creee
   if(!n.error){ _notes={}; (n.data||[]).forEach(function(x){ _notes[x.cle]=x.note; }); }
 
+  _profils={};                                           // comptes "Mon espace"
+  for(var dp=0;;dp+=pas){
+    var pr=await sb.from('clients_profils').select('*').order('user_id',{ascending:true}).range(dp,dp+pas-1);
+    if(pr.error) break;                                  // table pas encore creee
+    pr.data.forEach(function(x){ _profils[x.email]=x; });
+    if(pr.data.length<pas) break;
+  }
+
   var par={};
   _clients=[];
   lignes.forEach(function(x){                            // de la plus recente a la plus ancienne
@@ -644,6 +652,11 @@ async function chargerClients(){
       c.tours++; c.places+=Number(x.places)||0; c.total+=Number(x.montant)||0;
       if(x.date>c.dernier) c.dernier=x.date;
     }
+  });
+  Object.keys(_profils).forEach(function(e){             // le profil saisi par le client fait foi
+    var p=_profils[e], c=par['c:'+e];
+    if(!c){ c={cle:e,nom:'',email:e,tel:'',resas:[],tours:0,places:0,total:0,dernier:''}; _clients.push(c); }
+    c.profil=p; c.nom=p.nom||c.nom; c.tel=p.tel||c.tel;
   });
   _clients.sort(function(a,b){ return a.dernier===b.dernier ? 0 : (a.dernier<b.dernier?1:-1); });
 
@@ -668,6 +681,7 @@ function afficherClients(){
     }
     h+='<tr class="clic" onclick="ouvrirFiche('+i+')">'+
       '<td><button class="lien"><b>'+txt(c.nom||'(sans nom)')+'</b></button><br><span style="color:var(--gris);font-size:.8rem">'+txt(c.email)+'</span>'+
+        (c.profil? ' <span class="etiq" style="background:#eef1fb;color:var(--bleu)">compte</span>':'')+
         (_notes&&_notes[c.cle]? '<br><span style="font-size:.8rem">Note : '+txt(_notes[c.cle].slice(0,60))+(_notes[c.cle].length>60?'...':'')+'</span>':'')+'</td>'+
       '<td style="white-space:nowrap">'+txt(c.tel||'-')+'</td>'+
       '<td>'+c.tours+'</td><td>'+c.places+'</td>'+
@@ -696,11 +710,17 @@ function ouvrirFiche(i){
       '</div>'+
       '<div class="stats" style="margin-bottom:0">'+stat(c.tours,'tours payes')+stat(c.places,'places')+stat(eur(c.total),'total paye')+'</div>'+
     '</div>'+
+    '<div class="card"><h2>Profil Mon espace</h2>'+
+      (c.profil? '<div>Nom : <b>'+txt(c.profil.nom||'-')+'</b><br>Telephone : <b>'+txt(c.profil.tel||'-')+'</b><br>Langue : <b>'+
+        (c.profil.langue==='en'?'anglais':'francais')+'</b><br>Profil cree le '+txt(dateAn(String(c.profil.cree_le).slice(0,10)))+
+        ', modifie le '+txt(dateAn(String(c.profil.maj_le).slice(0,10)))+'</div>'
+      : '<div style="color:var(--gris)">Ce client n\'a pas encore enregistre de profil.</div>')+
+    '</div>'+
     '<div class="card"><h2>Note privee</h2>'+
       (_notes? '<textarea id="noteClient" rows="3" maxlength="2000" aria-label="Note privee" placeholder="Ex : groupe de 8, parle anglais"></textarea>'+
         '<button class="primaire" style="margin-top:10px" onclick="enregistrerNote('+i+')">Enregistrer</button>'+
         '<div class="msg" id="msgNote"></div>'
-      : '<div class="vide">Pour activer les notes, executez supabase-clients.sql dans le SQL Editor de Supabase.</div>')+
+      : '<div class="vide">Pour activer les notes, executez supabase-mon-espace.sql dans le SQL Editor de Supabase.</div>')+
     '</div>'+
     '<div class="card"><h2>Reservations</h2><div class="defile"><table class="tableau">'+
       '<thead><tr><th>Depart</th><th>Reference</th><th>Pax</th><th>Montant</th><th>Code</th><th>Statut</th></tr></thead><tbody>'+

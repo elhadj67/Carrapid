@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="same-origin">
+<title>My account | Car Rapid Ride</title>
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=DM+Sans:wght@400;500;700&display=swap">
+<style>
+  :root{--bleu:#1B3FAE;--creme:#FBF3DE;--jaune:#FFC61A;--noir:#14181F;--rouge:#E63325;--vert:#136B48;--gris:#5F5745;
+    --display:'Fredoka',system-ui,sans-serif;--body:'DM Sans',system-ui,sans-serif}
+  *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none!important}
+  body{font-family:var(--body);background:var(--creme);color:var(--noir);line-height:1.5;min-height:100vh;display:flex;flex-direction:column}
+  main{flex:1}
+  h1,h2,h3{font-family:var(--display);line-height:1.15}
+  .wrap{max-width:660px;width:100%;margin:0 auto;padding:0 20px}
+  header{background:var(--bleu);color:#fff;border-bottom:5px solid var(--noir);padding:12px 0}
+  header .wrap{display:flex;align-items:center;gap:14px}
+  header img{width:68px;height:auto;display:block}
+  header nav{margin-left:auto;display:flex;gap:18px;font-weight:700;font-size:.95rem}
+  header a{color:#fff}
+  h1{font-size:1.9rem;color:var(--bleu);margin:30px 0 6px}
+  .intro{color:var(--gris);max-width:52ch}
+  .card{background:#fff;border:3px solid var(--noir);border-radius:20px;padding:22px;margin:22px 0}
+  h2{font-size:1.3rem;color:var(--bleu);margin:30px 0 12px}
+  .card h2{margin-top:0}
+  label{display:block;font-weight:700;font-size:.92rem;margin:16px 0 6px}
+  label:first-of-type{margin-top:0}
+  input,select{width:100%;padding:13px 14px;border:2px solid #9c9070;border-radius:12px;font:1rem var(--body);background:#fdfaf1;color:var(--noir)}
+  #code{font:700 1.5rem var(--display);letter-spacing:.2em;max-width:260px}
+  button{font:600 1.05rem var(--display);cursor:pointer;border-radius:14px;padding:13px 22px;border:2px solid var(--noir);background:var(--rouge);color:#fff;margin-top:18px}
+  button.second{background:#fff;color:var(--noir)}
+  button:disabled{opacity:.55;cursor:wait}
+  :focus-visible{outline:3px solid var(--jaune);outline-offset:2px;box-shadow:0 0 0 2px var(--noir)}
+  .boutons{display:flex;gap:12px;flex-wrap:wrap}
+  .msg{display:none;margin-top:14px;padding:11px 14px;border-radius:12px;font-weight:500}
+  .msg.info,.msg.ok,.msg.ko{display:block}
+  .msg.info{background:#eef1fb;color:var(--bleu)} .msg.ok{background:#e4f5ec;color:var(--vert)} .msg.ko{background:#fde3e0;color:#A51F14}
+  .entete{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:30px}
+  .entete h1{margin:0;overflow-wrap:anywhere} .entete button{margin:0;padding:9px 16px;font-size:.95rem}
+  .resa{background:#fff;border:3px solid var(--noir);border-radius:18px;padding:18px 20px;margin-bottom:14px}
+  .resa.termine,.resa.annule{border-width:2px;border-color:#cfc4a4}
+  .resa .haut{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  .resa h3{font-size:1.12rem} .resa h3::first-letter{text-transform:uppercase}
+  .etiq{font:600 .82rem var(--display);padding:3px 11px;border-radius:20px;white-space:nowrap;background:#ece7d9;color:var(--gris)}
+  .etiq.paye{background:#e4f5ec;color:var(--vert)} .etiq.annule{background:#fde3e0;color:#A51F14}
+  dl{margin-top:10px} dl div{display:flex;gap:12px;padding:5px 0} dt{flex:0 0 118px;color:var(--gris)} dd{font-weight:700;overflow-wrap:anywhere;min-width:0}
+  .wa{display:inline-block;margin-top:10px;color:var(--vert);font-weight:700}
+  .vide{color:var(--gris)}
+  .lien{color:var(--bleu);font-weight:700}
+  .petit{font-size:.88rem;color:var(--gris);margin-top:16px}
+  footer{background:var(--noir);color:#cfc8b8;text-align:center;padding:24px 20px;font-size:.88rem;margin-top:40px} footer a{color:inherit}
+  @media(max-width:420px){dt{flex-basis:96px}.card,.resa{padding:18px 16px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a href="/en/" aria-label="Back to home"><img src="/img/logo-car-rapid-ride.webp" alt="Car Rapid Ride" width="68" height="69"></a>
+  <nav><a href="/en/reservation.html">Book</a><a href="/mon-espace.html" hreflang="fr" lang="fr">FR</a></nav>
+</div></header>
+<main class="wrap">
+  <form id="etapeEmail" novalidate>
+    <h1>My account</h1>
+    <p class="intro">Find your bookings and contact details. Use the email address from your booking: we will send you a code, no password needed.</p>
+    <div class="card">
+      <label for="email">Email address</label>
+      <input type="email" id="email" autocomplete="email" aria-describedby="msgEmail">
+      <button id="btnEmail">Send me a code</button>
+      <div class="msg" id="msgEmail" role="status"></div>
+    </div>
+  </form>
+
+  <form id="etapeCode" novalidate hidden>
+    <h1>Your code</h1>
+    <div class="card">
+      <label for="code">Code received by email</label>
+      <input type="text" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-describedby="msgCode">
+      <div class="boutons"><button id="btnCode">Sign in</button><button type="button" class="second" id="changer">Use another address</button></div>
+      <div class="msg" id="msgCode" role="status"></div>
+    </div>
+  </form>
+
+  <div id="espace" hidden>
+    <div class="entete"><h1 id="salut"></h1><button type="button" class="second" id="quitter">Sign out</button></div>
+    <h2>Upcoming tours</h2><div id="venir"></div>
+    <p><a class="lien" href="/en/reservation.html">Book another tour</a></p>
+    <h2>Past or cancelled tours</h2><div id="passe"></div>
+    <form id="formProfil" class="card" style="margin-top:34px">
+      <h2>My profile</h2>
+      <p>Email: <strong id="pEmail"></strong></p>
+      <label for="pNom" style="margin-top:16px">Full name</label><input type="text" id="pNom" autocomplete="name" maxlength="120">
+      <label for="pTel">Phone / WhatsApp</label><input type="tel" id="pTel" autocomplete="tel" maxlength="40" placeholder="+221 ...">
+      <label for="pLangue">Preferred language</label><select id="pLangue"><option value="fr">Français</option><option value="en">English</option></select>
+      <button id="btnProfil">Save</button>
+      <div class="msg" id="msgProfil" role="status"></div>
+      <p class="petit">To have your account deleted, write to <a href="mailto:contact@carrapidride.com">contact@carrapidride.com</a>.</p>
+    </form>
+  </div>
+</main>
+<footer>Car Rapid Ride by dd, Dakar<br>WhatsApp : <a href="https://wa.me/33767953581">+33 7 67 95 35 81</a>, +221 77 481 10 34</footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/mon-espace.js"></script>
+</body>
+</html>
